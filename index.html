@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sine sampling simulator</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c1917;
+      --muted: #57534e;
+      --line: #e7e5e4;
+      --paper: #fafaf9;
+      --blue: #1d4ed8;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 16px/1.45 "Segoe UI", sans-serif;
+    }
+    main {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.45rem;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .intro {
+      margin: 0 0 20px;
+      max-width: 68ch;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px 28px;
+      align-items: end;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    label { font-size: 13px; color: var(--muted); }
+    input[type="number"] {
+      width: 128px;
+      padding: 7px 8px;
+      border: 1px solid #d6d3d1;
+      background: white;
+      color: var(--ink);
+      font: 15px ui-monospace, Consolas, monospace;
+    }
+    input[type="range"] { width: 180px; margin: 0; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 16px; }
+    button {
+      border: 1px solid #d6d3d1;
+      background: white;
+      color: var(--ink);
+      padding: 6px 10px;
+      font: 14px "Segoe UI", sans-serif;
+      cursor: pointer;
+    }
+    button:hover { border-color: #a8a29e; }
+    .stage {
+      background: white;
+      border: 1px solid var(--line);
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px 22px;
+      padding: 10px 12px 0;
+      font-size: 13px;
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 8px; }
+    .swatch { width: 28px; height: 0; border-top: 3px solid #1c1917; display: inline-block; }
+    .swatch.blue { border-top: 2px dashed var(--blue); }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: var(--red); border: 1.5px solid white;
+      box-shadow: 0 0 0 1px var(--red);
+    }
+    canvas { width: 100%; height: 440px; display: block; }
+    .readout { margin-top: 14px; }
+    #samples { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+    #formulas {
+      margin: 0 0 10px;
+      font: 14px/1.55 ui-monospace, Consolas, monospace;
+      white-space: pre-wrap;
+    }
+    #status {
+      margin: 0;
+      padding: 8px 0 8px 12px;
+      border-left: 3px solid var(--ink);
+      max-width: 78ch;
+    }
+    .note { margin: 18px 0 0; color: var(--muted); font-size: 13px; max-width: 78ch; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sine sampling simulator</h1>
+    <p class="intro">
+      The black curve is x(t) = cos(2πft + φ). Red dots are samples taken fs times per cycle.
+      The blue curve is the Shannon sinc series built from those samples.
+      Amplitude and frequency are 1, so the number you type is the sampling rate in samples per cycle.
+    </p>
+
+    <div class="controls">
+      <div class="field">
+        <label for="fs">Sampling rate fs/f</label>
+        <input id="fs" type="number" min="0.25" max="40" step="0.01" value="2">
+        <input id="fs-range" type="range" min="0.5" max="8" step="0.01" value="2" aria-label="Sampling rate slider">
+      </div>
+      <div class="field">
+        <label for="phase">Phase φ (degrees)</label>
+        <input id="phase" type="number" min="-180" max="180" step="1" value="60">
+        <input id="phase-range" type="range" min="-180" max="180" step="1" value="60" aria-label="Phase slider">
+      </div>
+      <div class="field">
+        <label for="cycles">Cycles on screen</label>
+        <input id="cycles" type="number" min="1" max="20" step="1" value="4">
+      </div>
+      <div class="field">
+        <label for="extra">Extra samples outside the plot</label>
+        <input id="extra" type="number" min="0" max="2000" step="10" value="40">
+      </div>
+    </div>
+
+    <div class="presets">
+      <button type="button" data-fs="2" data-extra="40">fs = 2f</button>
+      <button type="button" data-fs="2.01" data-extra="40">fs = 2.01f</button>
+      <button type="button" data-fs="2.01" data-extra="500">fs = 2.01f, long sum</button>
+      <button type="button" data-fs="4" data-extra="40">fs = 4f</button>
+    </div>
+
+    <div class="stage">
+      <div class="legend">
+        <span><i class="swatch"></i> Original sine</span>
+        <span><i class="swatch blue"></i> Sinc reconstruction</span>
+        <span><i class="dot"></i> Samples</span>
+      </div>
+      <canvas id="plot" aria-label="Original sine, its samples, and the sinc reconstruction"></canvas>
+    </div>
+
+    <div class="readout">
+      <p id="samples"></p>
+      <p id="formulas"></p>
+      <p id="status"></p>
+    </div>
+    <p class="note">
+      At exactly two samples per cycle the infinite sum is s(t) = cos(φ) cos(2πft), so the blue curve does not depend on the extra-sample count.
+      Above that rate the infinite sum is the original sine. A short sum still misses it when the rate is only slightly above two samples per cycle.
+    </p>
+  </main>
+
+  <script>
+    const fsInput = document.getElementById("fs");
+    const fsRange = document.getElementById("fs-range");
+    const phaseInput = document.getElementById("phase");
+    const phaseRange = document.getElementById("phase-range");
+    const cyclesInput = document.getElementById("cycles");
+    const extraInput = document.getElementById("extra");
+    const canvas = document.getElementById("plot");
+    const statusEl = document.getElementById("status");
+    const formulasEl = document.getElementById("formulas");
+    const samplesEl = document.getElementById("samples");
+    const ctx = canvas.getContext("2d");
+
+    function sinc(u) {
+      const x = Math.PI * u;
+      if (Math.abs(x) < 1e-8) return 1;
+      return Math.sin(x) / x;
+    }
+
+    function original(t, phi) {
+      return Math.cos(2 * Math.PI * t + phi);
+    }
+
+    function readNumber(input, fallback) {
+      const value = Number(input.value);
+      return Number.isFinite(value) ? value : fallback;
+    }
+
+    function stateFromInputs() {
+      let fs = readNumber(fsInput, 2);
+      let phase = readNumber(phaseInput, 60);
+      let cycles = readNumber(cyclesInput, 4);
+      let extra = Math.round(readNumber(extraInput, 40));
+      if (fs < 0.25) fs = 0.25;
+      if (fs > 40) fs = 40;
+      if (cycles < 1) cycles = 1;
+      if (cycles > 20) cycles = 20;
+      if (extra < 0) extra = 0;
+      if (extra > 2000) extra = 2000;
+      return { fs, phase, cycles, extra, phi: phase * Math.PI / 180 };
+    }
+
+    function formatSigned(value) {
+      if (Math.abs(value) < 5e-4) value = 0;
+      return (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(3);
+    }
+
+    function explain(fs, phi, error, extra) {
+      const C = Math.cos(phi);
+      const phiDeg = phi * 180 / Math.PI;
+      const lines = [
+        "x(t) = cos(2πft + φ),   φ = " + phiDeg.toFixed(1) + "°",
+        "x[n] = cos(2π n f/fs + φ)"
+      ];
+      let status;
+      if (Math.abs(fs - 2) <= 1e-9) {
+        lines.push("x[n] = (−1)^n cos φ = (−1)^n · " + C.toFixed(3));
+        lines.push("s(t) = " + C.toFixed(3) + " cos(2πft)");
+        if (Math.abs(Math.sin(phi)) < 1e-3) {
+          status = "Exactly two samples per cycle, and this phase puts a crest on the samples. The blue curve is the original sine.";
+        } else if (Math.abs(C) < 1e-3) {
+          status = "Exactly two samples per cycle, and this phase puts every sample on zero. The blue curve is a flat line. The original sine is still turning between the samples.";
+        } else {
+          status = "Exactly two samples per cycle. The samples alternate between "
+            + formatSigned(C) + " and " + formatSigned(-C)
+            + ". The blue curve is s(t) = " + C.toFixed(3)
+            + " cos(2πft): a smooth wave whose peaks sit on the dots, lower than the black crests by "
+            + Math.abs(Math.sin(phi)).toFixed(3) + ".";
+        }
+      } else if (fs < 2) {
+        status = "fs = " + fs.toFixed(3) + " f, fewer than two samples per cycle. The blue curve passes through every red dot, and it is a different wave from the black sine.";
+      } else {
+        const nBeat = fs / (2 * (fs - 2));
+        const beat = nBeat > 5000 ? "many thousands of" : "about " + Math.round(nBeat);
+        if (error < 0.03) {
+          status = "fs = " + fs.toFixed(3) + " f, more than two samples per cycle. With "
+            + extra + " extra samples outside the window, the blue curve matches the original. Largest gap in this window: "
+            + error.toFixed(3) + ".";
+        } else {
+          status = "fs = " + fs.toFixed(3) + " f is enough for the infinite sinc sum to equal the original sine. This sum only reaches "
+            + extra + " samples past the window, so the blue curve has not settled (largest gap "
+            + error.toFixed(3) + "). Near this rate the sample height takes " + beat
+            + " samples to drift from a crest down to zero.";
+        }
+      }
+      return { status, formulas: lines.join("\n") };
+    }
+
+    function reconstruct(t, fs, phi, extra, T) {
+      if (Math.abs(fs - 2) < 1e-9) {
+        return Math.cos(phi) * Math.cos(2 * Math.PI * t);
+      }
+      const nLo = -extra;
+      const nHi = Math.floor(T * fs + 1e-6) + extra;
+      let sum = 0;
+      for (let n = nLo; n <= nHi; n++) {
+        sum += original(n / fs, phi) * sinc(fs * t - n);
+      }
+      return sum;
+    }
+
+    function draw() {
+      const { fs, phi, cycles, extra } = stateFromInputs();
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const pad = { l: 58, r: 18, t: 14, b: 46 };
+      const pw = width - pad.l - pad.r;
+      const ph = height - pad.t - pad.b;
+      const T = cycles;
+      const yMax = 1.35;
+      const xOf = (t) => pad.l + (t / T) * pw;
+      const yOf = (y) => pad.t + (1 - (y + yMax) / (2 * yMax)) * ph;
+
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#78716c";
+      for (const tick of [-1, 0, 1]) {
+        const y = yOf(tick);
+        ctx.strokeStyle = tick === 0 ? "#a8a29e" : "#e7e5e4";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(width - pad.r, y);
+        ctx.stroke();
+        ctx.fillText(String(tick), pad.l - 8, y);
+      }
+
+      ctx.fillStyle = "#78716c";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      const step = T > 10 ? 2 : 1;
+      for (let cycle = 0; cycle <= T + 1e-9; cycle += step) {
+        ctx.fillText(String(cycle), xOf(cycle), pad.t + ph + 8);
+      }
+      ctx.fillStyle = "#44403c";
+      ctx.textBaseline = "bottom";
+      ctx.fillText("time (cycles of the sine)", pad.l + pw / 2, height - 4);
+      ctx.save();
+      ctx.translate(15, pad.t + ph / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("amplitude", 0, 0);
+      ctx.restore();
+
+      const nMax = Math.floor(T * fs + 1e-6);
+      const samples = [];
+      for (let n = 0; n <= nMax; n++) {
+        const t = n / fs;
+        if (t > T + 1e-9) break;
+        samples.push({ t, y: original(t, phi) });
+      }
+
+      if (samples.length <= 40) {
+        ctx.strokeStyle = "#d6d3d1";
+        ctx.lineWidth = 1;
+        for (const sample of samples) {
+          ctx.beginPath();
+          ctx.moveTo(xOf(sample.t), yOf(0));
+          ctx.lineTo(xOf(sample.t), yOf(sample.y));
+          ctx.stroke();
+        }
+      }
+
+      const count = extra > 250 ? 280 : (width < 700 ? 420 : 700);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.l, pad.t, pw, ph);
+      ctx.clip();
+
+      ctx.beginPath();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = "#1d4ed8";
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i <= count; i++) {
+        const t = (T * i) / count;
+        const y = reconstruct(t, fs, phi, extra, T);
+        const x = xOf(t);
+        const py = yOf(y);
+        if (i === 0) ctx.moveTo(x, py);
+        else ctx.lineTo(x, py);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "#1c1917";
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i <= count; i++) {
+        const t = (T * i) / count;
+        const y = original(t, phi);
+        const x = xOf(t);
+        const py = yOf(y);
+        if (i === 0) ctx.moveTo(x, py);
+        else ctx.lineTo(x, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const radius = samples.length <= 24 ? 5 : 3;
+      for (const sample of samples) {
+        ctx.beginPath();
+        ctx.fillStyle = "#dc2626";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.arc(xOf(sample.t), yOf(sample.y), radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      let error = 0;
+      for (let i = 0; i <= 240; i++) {
+        const t = (T * i) / 240;
+        error = Math.max(error, Math.abs(reconstruct(t, fs, phi, extra, T) - original(t, phi)));
+      }
+      const text = explain(fs, phi, error, extra);
+      statusEl.textContent = text.status;
+      formulasEl.textContent = text.formulas;
+      const shown = samples.slice(0, 8).map((sample) => formatSigned(sample.y)).join(", ");
+      samplesEl.textContent = "First samples: " + shown;
+      canvas.setAttribute("aria-label", text.status);
+    }
+
+    let frame = 0;
+    function requestDraw() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(draw);
+    }
+
+    function syncRange(input, range) {
+      const value = Number(input.value);
+      if (!Number.isFinite(value)) return;
+      const min = Number(range.min);
+      const max = Number(range.max);
+      if (value >= min && value <= max) range.value = String(value);
+    }
+
+    fsInput.addEventListener("input", () => { syncRange(fsInput, fsRange); requestDraw(); });
+    phaseInput.addEventListener("input", () => { syncRange(phaseInput, phaseRange); requestDraw(); });
+    cyclesInput.addEventListener("input", requestDraw);
+    extraInput.addEventListener("input", requestDraw);
+    fsRange.addEventListener("input", () => {
+      fsInput.value = Number(fsRange.value).toFixed(2);
+      requestDraw();
+    });
+    phaseRange.addEventListener("input", () => {
+      phaseInput.value = phaseRange.value;
+      requestDraw();
+    });
+    document.querySelectorAll(".presets button").forEach((button) => {
+      button.addEventListener("click", () => {
+        fsInput.value = button.dataset.fs;
+        extraInput.value = button.dataset.extra;
+        syncRange(fsInput, fsRange);
+        requestDraw();
+      });
+    });
+    window.addEventListener("resize", requestDraw);
+    requestDraw();
+  </script>
+</body>
+</html>
